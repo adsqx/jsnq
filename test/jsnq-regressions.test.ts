@@ -6,7 +6,7 @@
  */
 import {
   JsnqPipeline, where, update, mergeUpdate, registerOperator, tryFastPipelineMutation, tryFastMutation, tryFastStructuralMutation,
-  collectPipelineIntent, isDeepSugarAction, applyDeepSugarPatch, insert, deleteKey,
+  collectPipelineIntent, isDeepSugarAction, applyDeepSugarPatch, insert, deleteElement, deleteKey,
 } from '../src/synced';
 
 let failures = 0;
@@ -94,7 +94,48 @@ const run = (data: any, ...ops: any[]) => {
   }
 }
 
-// 6. Codegen honours registerOperator overrides of built-ins (kept last: it replaces '==').
+// 6. Mixed value + delete_element must use the ordered DFS semantics on a flat root array.
+{
+  const rows = () => [{ id: 1, name: 'one' }, { id: 2, name: 'two' }, { id: 3, name: 'three' }];
+  const ids = (data: ReturnType<typeof rows>) => data.map((row) => row.id);
+  const input = rows();
+  const removed = input[1];
+  const ops = [where('id', '===', 2), update('name', 'changed'), deleteElement()];
+  const flat = new JsnqPipeline(input).pipe(...ops);
+  const [match] = flat.all();
+  const nested = new JsnqPipeline({ rows: rows() }).pipe(...ops);
+  const nestedMatches = nested.all();
+  ok(J(flat.data) === J(nested.data.rows) && J(ids(flat.data)) === '[1,3]', 'mixed update and delete: flat root equals nested DFS');
+  ok(match.parent === input && match.parentKey === 1 && J(match.path) === '["1"]', 'mixed update and delete: retains original match location');
+  ok(Object.is(match.data, removed) && J(match.data) === J(nestedMatches[0].data), 'mixed update and delete: removed match contains the update');
+  ok(flat.getStats().updates === 1 && flat.getStats().deletedElements === 1
+    && J(flat.getStats().operations) === '["update name","delete_element at 1"]', 'mixed update and delete: stats record both in order');
+
+  const reversedRows = rows();
+  const reversed = new JsnqPipeline(reversedRows).pipe(
+    where('id', '===', 2), deleteElement(), update('name', () => String(reversedRows.length)),
+  );
+  const first = reversed.first<{ id: number; name: string }>();
+  ok(J(ids(reversedRows)) === '[1,3]' && first?.name === '2', 'mixed delete then update: callback observes the already shortened array in first()');
+
+  const immutableRows = rows();
+  const immutable = new JsnqPipeline(immutableRows, { immutable: 'auto', limit: 1, returnPaths: false, trackOperations: false }).pipe(
+    where('id', '>=', 2), deleteKey('name'), deleteElement(), update('name', 'after'),
+  );
+  const limited = immutable.all();
+  const immutableStats = immutable.getStats();
+  ok(J(immutableRows) === J(rows()) && J(ids(immutable.data)) === '[1,3]', 'mixed changes: immutable limit preserves input and removes only the first match');
+  ok(limited.length === 1 && J(limited[0].data) === '{"id":2,"name":"after"}' && limited[0].path === undefined
+    && immutableStats.deletedKeys === 1 && immutableStats.deletedElements === 1
+    && immutableStats.updates === 1 && immutableStats.operations.length === 0, 'mixed changes: no paths or log, statistics still track each operation');
+
+  const dryRows = rows();
+  const dry = new JsnqPipeline(dryRows).dryRun().pipe(where('id', '>=', 2), update('name', 'planned'), deleteElement());
+  ok(dry.count() === 2 && J(dryRows) === J(rows()) && dry.getStats().updates === 2
+    && dry.getStats().deletedElements === 2, 'mixed changes: dry run reports all planned deletions without writing');
+}
+
+// 7. Codegen honours registerOperator overrides of built-ins (kept last: it replaces '==').
 {
   registerOperator('==', (a) => a === 'x');
   const r = run([{ v: 'x' }, { v: 'y' }], where('v', '==', 'y'), update('hit', true));

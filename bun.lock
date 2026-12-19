@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "@synestiqx/jsnq",
+      "name": "@adsq/jsnq",
       "devDependencies": {
         "typescript": "^5.4.0",
       },

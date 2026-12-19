@@ -10,7 +10,7 @@ export { hasNestedCriterionCandidate };
 
 /**
  * Fast path for the most common large-data shape: a flat root array filtered by non-deep criteria
- * and mutated only with value actions, delete_element or one relative insert. A single linear scan
+ * and mutated with value actions only, one delete_element or one relative insert. A single linear scan
  * with actions prepared once instead of the generic DFS; returns null whenever nested descendants
  * could match, so results stay identical to the full traversal.
  */
@@ -32,7 +32,8 @@ export function executeFlatArrayFastPath<TData>(params: FastPathParams<TData>): 
   const isDeleteElementOnly = actions.length === 1 && actions[0]!.type === 'delete_element';
   const relativeInsert = getRelativeInsert(actions);
   const valueOnly = !isDeleteElementOnly && !relativeInsert;
-  if (actions.length === 0 || !(relativeInsert || actions.every(isFlatScanAction))) return null;
+  // Mixed node and value actions must execute in order (a callback can observe an earlier removal).
+  if (valueOnly && (actions.length === 0 || !actions.every(isFlatValueAction))) return null;
   if (!isFlatScanEligible(params.data, criteria, options)) return null;
 
   const { limit, hasLimit, shouldClone, needPaths } = resolveRun(options, actions.length);
@@ -117,7 +118,7 @@ function insertAroundMatched({ data, position, key }: InsertAction, results: Mat
   }
 }
 
-const isFlatScanAction = (action: Action): boolean => isValueAction(action.type) || action.type === 'delete_element';
+const isFlatValueAction = (action: Action): boolean => isValueAction(action.type);
 
 function getRelativeInsert(actions: ReadonlyArray<Action>): InsertAction | null {
   const action = actions[0];

@@ -489,3 +489,16 @@ npm pack --dry-run    # the tarball contains dist/, dist-cjs/, README, LICENSE, 
 ## License
 
 MIT
+
+
+### Store adapter primitives
+
+The dependency-free `@adsq/jsnq/data-engine` entry exports `JsonWriteOwnership` for JSON-like
+container paths. Adapters keep their own signals, notification rules and transaction policy.
+An adapter calls `observe()` when a read exposes a branch. The next update copies only written
+ancestors; subsequent updates can reuse those copies until another observation. Previously exposed
+branches remain stable across store writes. This is not a deep freeze or a way to make direct
+external mutation safe.
+
+`jsonSpliceStart` and `mergeJsonArrayRanges` give adapters a common array mutation footprint so
+they can notify observed rows, without lib-specific signals or subscriptions in the data engine.

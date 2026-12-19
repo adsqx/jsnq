@@ -15,3 +15,6 @@ export {
   GenerationalCache, clearDotPathCaches, dotPathAncestors, dotPathIndexContainer, dotPathParent, isValidDotPath, isValidNormalizedDotPath,
   normalizeDotPath, resolveDependencyPath, splitDotPath,
 } from '../internal/path/dot';
+export { JsonWriteOwnership } from '../internal/path/ownership';
+export { jsonSpliceStart, mergeJsonArrayRanges, type JsonArrayRange } from '../internal/path/array-range';
+export { isNumericSegment, isForbiddenSegment } from '../internal/guards';
