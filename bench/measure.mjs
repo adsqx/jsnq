@@ -8,10 +8,12 @@ export function options(args) {
   const defaults = args.includes('--quick')
     ? { rounds: 5, warmup: 2, iterations: 200, rows: 128, observers: 16, depth: 4 }
     : { rounds: 21, warmup: 4, iterations: 2000, rows: 512, observers: 64, depth: 4 };
+  defaults.writes = 8;
   for (const arg of args) {
     if (
       !arg.startsWith('--') ||
       arg.startsWith('--solid-cow=') ||
+      arg.startsWith('--require-jsnq=') ||
       ['--compare', '--quick', '--profile', '--jsonl', '--engine'].includes(arg)
     )
       continue;
@@ -26,6 +28,8 @@ export function options(args) {
     values[key] = n;
   }
   const config = { ...defaults, ...values };
+  if (values.writes === undefined) config.writes = Math.min(config.rows, config.writes);
+  assert(config.writes <= config.rows, 'writes must be <= rows');
   assert(config.observers <= config.rows, 'observers must be <= rows');
   assert(config.depth <= 64, 'depth must be <= 64');
   return { config, filters, profile: args.includes('--profile'), jsonl: args.includes('--jsonl') };

@@ -1,14 +1,15 @@
 import { build, version } from 'esbuild';
 import { gzipSync } from 'node:zlib';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { parseStores } from './stores.mjs';
 
 const stores = parseStores(process.argv.slice(2));
 if (!stores.length) throw new Error('Provide at least one framework:label=repository-path');
 const results = [];
-for (const { dir, label } of stores) {
-  const pkg = JSON.parse(readFileSync(resolve(dir, 'package.json')));
+for (const {
+  dir,
+  pkg,
+  description: { label },
+} of stores) {
   const external = Object.keys(pkg.peerDependencies).filter((name) => name !== '@adsq/jsnq');
   for (const withQuery of [false, true]) {
     const entries = withQuery ? ['.', './jsnq'] : ['.'];
@@ -45,4 +46,5 @@ for (const { dir, label } of stores) {
     });
   }
 }
-console.log(JSON.stringify({ esbuild: version, results }, null, 2));
+const candidates = stores.map(({ description }) => description);
+console.log(JSON.stringify({ esbuild: version, candidates, results }, null, 2));

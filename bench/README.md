@@ -31,12 +31,41 @@ to attribute CPU time. No clocks, counters or inspector hooks enter a production
 | `--warmup=N` | 4 | Warmup rounds, zero allowed |
 | `--depth=N` | 4 | Object levels above the scalar leaf, up to 64 |
 | `--rows=N` | 512 | Number of price records |
+| `--writes=N` | 8 or fewer for smaller arrays | Increments per row batch, from 1 through the row count |
+| `--require-jsnq=declared` or `--require-jsnq=SHA` | off | Verify every supplied store before starting |
 | `--observers=N` | 64 | Watched rows, at most the row count |
 | `--quick` | off | 200 iterations, 5 rounds, 2 warmups, 128 rows, 16 watchers |
 | `--stage=NAME` | all | Repeat to keep several stages |
 | `--jsonl` | off | One JSON record per stage and candidate, including metadata |
 | `--engine` | auto | Include JSNQ stages when passing stores |
 | `--compare` | off | Load optional reference libraries installed under bench/ |
+
+## Verifying the JSNQ revision
+
+The pipeline, store adapter and size runners accept the same revision check. For a comparison
+across stores, run `npm ci` in each store and use the following command from the JSNQ checkout.
+
+```sh
+node --conditions=browser bench/pipeline.mjs --quick --require-jsnq=declared \
+  --stage=batch-sparse --stage=batch-repeat --rows=1024 --writes=16 --observers=128 \
+  angular:A=../angular-signal-store react:R=../react-signal-store solid:S=../solid-signal-store
+```
+
+- `declared` requires one common full Git SHA from `github.com/adsqx/jsnq` in the stores'
+  `package.json`, `package-lock.json` and `node_modules/.package-lock.json`. npm can record the
+  same Git URL using HTTPS or SSH. Both store entries must resolve to the direct install,
+  whose package name and version are checked. Installed ESM builds must match across candidates.
+  A single candidate has no independent build to compare against in this mode.
+- For an independent build comparison, check out the pinned JSNQ commit, run `npm install`
+  there and use `--require-jsnq="$(git rev-parse HEAD)"`. The 40-digit form also compares
+  each installed build against that checkout's `dist/`. Both checks run before store imports,
+  timings or bundling. Only the store candidates are checked, excluding optional references.
+- Omit the flag for historical comparisons. Each report gives `jsnqDeclaredSha`, `jsnqLockedSha`
+  and `jsnqResolvedSha` (the install lock) or `null` for missing or unrecognized sources.
+  Successful checks report `jsnqVerifiedSha` and `jsnqVerification` (`declared` or `local-build`).
+  `jsnqDistHash` is SHA-256
+  over sorted relative paths and file contents for `.js` and `.mjs` files in the installed
+  `dist/`. Use the digest to compare actual JavaScript across runs.
 
 ## Stages
 
@@ -48,7 +77,13 @@ to attribute CPU time. No clocks, counters or inspector hooks enter a production
 | Store | `read`, `write`, `array-write` | Compare scalar reads, known-path writes and one indexed update. Angular uses public setValue including its RxJS behavior. |
 | Proxy | `state`, `state-cached` | Compare navigation from the root with a retained parent handle. Older builds without state skip these stages. |
 | Grouped work | `batch`, `live-query` | Two edits per batch, or a mutation followed by reading a JSNQ live selection |
+| Row batches | `batch-sparse`, `batch-repeat` | Compare increments on evenly spaced rows with the same number of increments on row zero. |
 | Notifications | `notify`, `notify-selector` | Update one row and read all observed results. Compare exact paths with React general selectors. |
+
+Each row batch includes one commit followed by a read of every watched row, starting at row zero.
+Both stages check every row's final price, the sum of observed values after all commits
+(`checksum`) and one evaluation per changed projection per commit. Set `--writes` equal to
+`--rows` to cover every row in `batch-sparse`.
 
 The notification counters track evaluations of the benchmark projection after subscription.
 `notify` uses React's path index when available, falling back to a general selector on older

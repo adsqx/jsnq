@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { assign } from './stores.mjs';
 
-export function storeStages(add, factory, { rows, depth, observers }) {
+export function storeStages(add, factory, { rows, depth, observers, writes }) {
   const deep = [...Array.from({ length: depth }, (_, i) => 'level' + i), 'value'];
   const row = (i) => ['prices', i, 'price'];
   const first = row(0);
@@ -82,7 +82,7 @@ export function storeStages(add, factory, { rows, depth, observers }) {
           return sum;
         },
         verify(sum, n) {
-          assert.equal(sum, n * (rows - 1) + n * (n + 1) / 2);
+          assert.equal(sum, n * (rows - 1) + (n * (n + 1)) / 2);
           assert.equal(current.plain(), rows - 1 + n);
         },
         dispose: current.close,
@@ -103,12 +103,33 @@ export function storeStages(add, factory, { rows, depth, observers }) {
     }));
   }
 
-  // Force all lazy readers as well as eager subscribers to see the same sequence of values.
-  const observed = (indexed) => (store) => {
+  // Read every projection after the commit so lazy and eager readers see the same sequence.
+  function observe(store, indexed) {
     const runs = [];
     const watches = Array.from({ length: observers }, (_, i) => store.watch(row(i), runs, indexed));
     for (const [i, w] of watches.entries()) assert.equal(w.read(), i);
     const start = runs.slice();
+    return {
+      watches,
+      counts(n, changed) {
+        let changedEvaluations = 0,
+          siblingEvaluations = 0;
+        for (const [i, count] of runs.entries()) {
+          const evaluations = count - start[i];
+          if (changed(i)) {
+            assert.equal(evaluations, n, 'Expected one projection per commit at row ' + i);
+            changedEvaluations += evaluations;
+          } else siblingEvaluations += evaluations;
+        }
+        return { changedEvaluations, siblingEvaluations };
+      },
+      dispose() {
+        for (const w of watches) w.stop();
+      },
+    };
+  }
+  const observed = (indexed) => (store) => {
+    const { watches, counts, dispose } = observe(store, indexed);
     const set = byPath(first)(store);
     return {
       run(n) {
@@ -122,18 +143,47 @@ export function storeStages(add, factory, { rows, depth, observers }) {
       verify(sum, n) {
         assert.equal(sum, (n * (n + 3)) / 2 + (n * observers * (observers - 1)) / 2);
         for (const [i, w] of watches.entries()) assert.equal(w.read(), i === 0 ? n + 1 : i);
-        const counts = runs.map((v, i) => v - start[i]);
-        assert.equal(counts[0], n);
-        return {
-          changedEvaluations: counts[0],
-          siblingEvaluations: counts.slice(1).reduce((a, b) => a + b, 0),
-        };
+        return counts(n, (i) => i === 0);
       },
-      dispose() {
-        for (const w of watches) w.stop();
-      },
+      dispose,
     };
   };
   stage('notify', observed(true));
   if (factory.framework === 'react') stage('notify-selector', observed(false));
+  if (!factory.framework) return;
+
+  const batchRows = (repeat) => (store) => {
+    const { watches, counts, dispose } = observe(store, true);
+    const targets = Array.from({ length: writes }, (_, i) => (repeat ? 0 : Math.floor((i * rows) / writes)));
+    const delta = Array(rows).fill(0);
+    for (const index of targets) delta[index]++;
+    const observedDelta = delta.slice(0, observers).reduce((a, b) => a + b, 0);
+    const increment = (state) => {
+      for (const index of targets) state.prices[index].price++;
+    };
+    return {
+      run(n) {
+        let sum = 0;
+        for (let i = 0; i < n; i++) {
+          store.mutate(increment);
+          for (const w of watches) sum += w.read();
+        }
+        return sum;
+      },
+      verify(checksum, n) {
+        assert.equal(checksum, (n * observers * (observers - 1)) / 2 + (observedDelta * n * (n + 1)) / 2);
+        const prices = store.raw().prices;
+        assert.equal(prices.length, rows);
+        for (let i = 0; i < rows; i++) {
+          const expected = i + delta[i] * n;
+          assert.equal(prices[i].price, expected);
+          if (i < observers) assert.equal(watches[i].read(), expected);
+        }
+        return { checksum, ...counts(n, (i) => delta[i] > 0) };
+      },
+      dispose,
+    };
+  };
+  stage('batch-sparse', batchRows(false));
+  stage('batch-repeat', batchRows(true));
 }
