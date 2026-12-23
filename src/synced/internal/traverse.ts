@@ -52,7 +52,6 @@ class Walk {
     this.meta = o.buildMeta;
     this.paths = o.returnPaths;
     if (o.buildMeta) { this.parents.push(undefined); this.keys.push(undefined); }
-    if (o.returnPaths) this.segments.push('');
   }
 
   /** Pops the next node into the public fields; false once the stack is exhausted. */
@@ -65,15 +64,9 @@ class Walk {
       this.parent = this.parents.pop();
       this.parentKey = this.keys.pop();
     }
-    if (this.paths) {
-      const segment = this.segments.pop()!;
-      if (depth === 0) {
-        this.pathBuffer.length = 0;
-      } else {
-        this.pathBuffer[depth - 1] = segment;
-        this.pathBuffer.length = depth; // drop stale deeper segments from prior branches
-      }
-    }
+    // Each descent overwrites its segment. Only frame() needs the active prefix, so leave
+    // deeper slots in place for the next branch instead of resizing the buffer per visit.
+    if (this.paths && depth > 0) this.pathBuffer[depth - 1] = this.segments.pop()!;
     return true;
   }
 

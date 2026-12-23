@@ -136,3 +136,31 @@ Use `--quick` for five rounds or `--contracts-only` for correctness alone. To fo
 `--case=wide-splice-and-observed-fanout` (repeatable). For before/after, supply multiple checkouts
 of the same framework with different labels. Avoid simultaneous CPU-heavy processes if comparing
 small differences.
+
+## Chromium store measurements
+
+Build each store first. The browser runner uses the same drivers, stage factories,
+correctness checks, candidate rotation, sample collection and counters as the Node
+runner. Only the private comparison fixture installs Playwright. From the JSNQ root:
+
+```sh
+npm ci --prefix bench
+CHROMIUM_PATH=/path/to/chromium CPU_RATE=1 node bench/browser.mjs --quick --compare \
+  --require-jsnq=declared react:react=../react-signal-store \
+  angular:angular=../angular-signal-store solid:solid=../solid-signal-store
+```
+
+Set `CPU_RATE=4` for a deliberately slower foreground thread. The test runs
+production bundles in a locally intercepted, isolated Chromium page. Package
+self-imports resolve against built entries. Development aliases can accidentally
+register an optional integration on another copy of the store, so both this
+runner and the size check ignore local tsconfig mappings.
+
+Use `--rows`, `--observers`, `--writes`, `--depth`, `--warmup`, `--rounds`,
+`--iterations` and repeated `--stage` filters to isolate one workload. For the
+strongest check, build JSNQ at the reviewed SHA and pass the full hash to
+`--require-jsnq`. All candidates must match that revision. See
+`siblingEvaluations` for unrelated projection calls and `changedEvaluations`
+for work on observed paths. The numbers cover stores and projections only.
+Browser layout, component render and physical device latency require separate
+fixtures. Run `pipeline.mjs --profile` for sampled V8 call frames.

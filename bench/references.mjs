@@ -6,10 +6,10 @@ import { observable, reaction, runInAction } from 'mobx';
 import { createStore as createZustand } from 'zustand/vanilla';
 import { createRoot, createMemo } from 'solid-js';
 import { createStore as createSolid } from 'solid-js/store';
-import { assign, select } from './stores.mjs';
-import { readFileSync } from 'node:fs';
+import { assign, select } from './drivers.mjs';
+import lock from './package-lock.json' with { type: 'json' };
 
-const versions = JSON.parse(readFileSync(new URL('./package-lock.json', import.meta.url))).packages;
+const versions = lock.packages;
 
 // Only the spine of a changed branch is copied. Both immutable references use the same updater.
 function change(root, keys, value, i = 0) {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { Session } from 'node:inspector/promises';
-import { performance } from 'node:perf_hooks';
+import { collect } from './sampling.mjs';
 
 export function options(args) {
   const values = {};
@@ -35,20 +35,7 @@ export function options(args) {
   return { config, filters, profile: args.includes('--profile'), jsonl: args.includes('--jsonl') };
 }
 
-// Time an entire loop. The checksum, setup, disposal and reporting are outside the timed interval.
-function sample(build, n) {
-  const trial = build();
-  try {
-    const start = performance.now();
-    const result = trial.run(n);
-    const ns = ((performance.now() - start) * 1e6) / n;
-    return { ns, ...trial.verify(result, n) };
-  } finally {
-    trial.dispose?.();
-  }
-}
-
-function summarize(samples) {
+export function summarize(samples) {
   const sorted = samples.map((s) => s.ns).sort((a, b) => a - b);
   const medianNs = sorted[Math.ceil(sorted.length * 0.5) - 1];
   const p95Ns = sorted[Math.ceil(sorted.length * 0.95) - 1];
@@ -93,18 +80,11 @@ async function hotFunctions(build, n) {
 
 export async function measure(stages, { config, filters, profile }) {
   for (const name of filters) assert(stages.has(name), 'Unknown or unavailable stage ' + name);
-  const { rounds, warmup, iterations } = config;
+  const { iterations } = config;
   const results = [];
   for (const [stage, candidates] of stages) {
     if (filters.size && !filters.has(stage)) continue;
-    const samples = candidates.map(() => []);
-    for (let r = 0; r < rounds + warmup; r++) {
-      for (let i = 0; i < candidates.length; i++) {
-        const index = (i + r) % candidates.length;
-        const entry = sample(candidates[index].build, iterations);
-        if (r >= warmup) samples[index].push(entry);
-      }
-    }
+    const samples = collect(candidates, config);
     for (const [i, { label, build }] of candidates.entries()) {
       const row = { stage, label, ...summarize(samples[i]) };
       if (profile) {

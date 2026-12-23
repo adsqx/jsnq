@@ -8,6 +8,7 @@ import {
   JsnqPipeline, where, update, mergeUpdate, registerOperator, tryFastPipelineMutation, tryFastMutation, tryFastStructuralMutation,
   collectPipelineIntent, isDeepSugarAction, applyDeepSugarPatch, insert, deleteElement, deleteKey,
 } from '../src/synced';
+import { dfsIterator, scanJsonMatches, type TraverseFrame } from '../src/synced/core/utils';
 
 let failures = 0;
 const ok = (cond: unknown, msg: string): void => {
@@ -143,6 +144,24 @@ for (const limit of [1, 2]) {
   else p.all();
   ok(input.fields.every((row, i) => row.hit === (i < limit)) && p.getStats().resultsFound === limit
     && p.getStats().updates === limit, `deep array limit ${limit} stops before applying another action`);
+}
+
+// Paths must lose deeper segments when the DFS returns to a sibling, including for sparse matches.
+{
+  const data = { a: [{ x: 1 }, 2], b: 3, c: { y: 4 } };
+  const options = { maxDepth: 10, includeArrays: true, includeObjects: true, buildMeta: true, returnPaths: true };
+  const frames = [...dfsIterator(data, options)];
+  const paths = [[], ['a'], ['a', '0'], ['a', '0', 'x'], ['a', '1'], ['b'], ['c'], ['c', 'y']];
+  ok(J(frames.map(f => f.path)) === J(paths) && frames.every(f => f.path?.length === f.depth),
+    'DFS gives each frame the exact path through deep and shallow siblings');
+  frames[1].path![0] = 'changed';
+  ok(frames[2].path![0] === 'a', 'iterator paths are independent snapshots');
+
+  const matches: TraverseFrame[] = [];
+  scanJsonMatches(data, options, value => typeof value === 'number', frame => { matches.push(frame); });
+  ok(J(matches.map(f => f.path)) === J([paths[3], paths[4], paths[5], paths[7]])
+    && matches[1].parent === data.a && matches[1].parentKey === 1,
+    'sparse scans retain unmatched ancestor segments and numeric parent keys');
 }
 
 // 7. Codegen honours registerOperator overrides of built-ins (kept last: it replaces '==').

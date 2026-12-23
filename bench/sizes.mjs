@@ -21,6 +21,8 @@ for (const {
       .join('\n');
     const bundle = await build({
       stdin: { contents, resolveDir: dir },
+      // Ignore local tsconfig paths. Angular's adapter must register the distribution singleton.
+      tsconfigRaw: { compilerOptions: {} },
       bundle: true,
       minify: true,
       write: false,

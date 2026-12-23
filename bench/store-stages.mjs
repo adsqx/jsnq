@@ -1,5 +1,4 @@
-import assert from 'node:assert/strict';
-import { assign } from './stores.mjs';
+import { assign, equal } from './drivers.mjs';
 
 export function storeStages(add, factory, { rows, depth, observers, writes }) {
   const deep = [...Array.from({ length: depth }, (_, i) => 'level' + i), 'value'];
@@ -30,7 +29,7 @@ export function storeStages(add, factory, { rows, depth, observers, writes }) {
       for (let i = 0; i < n; i++) sum += store.read(deep);
       return sum;
     },
-    verify: (sum, n) => assert.equal(sum, n),
+    verify: (sum, n) => equal(sum, n),
   }));
 
   const write = (target, resolve) => (store) => {
@@ -39,7 +38,7 @@ export function storeStages(add, factory, { rows, depth, observers, writes }) {
       run(n) {
         for (let i = 1; i <= n; i++) set(i + 1);
       },
-      verify: (_, n) => assert.equal(store.read(target), n + 1),
+      verify: (_, n) => equal(store.read(target), n + 1),
     };
   };
   const byPath = (keys) => {
@@ -71,7 +70,7 @@ export function storeStages(add, factory, { rows, depth, observers, writes }) {
     }
     stage('live-query', (store) => {
       const current = store.jsnq(rows - 1);
-      assert.equal(current.read(), rows - 1);
+      equal(current.read(), rows - 1);
       return {
         run(n) {
           let sum = 0;
@@ -82,8 +81,8 @@ export function storeStages(add, factory, { rows, depth, observers, writes }) {
           return sum;
         },
         verify(sum, n) {
-          assert.equal(sum, n * (rows - 1) + (n * (n + 1)) / 2);
-          assert.equal(current.plain(), rows - 1 + n);
+          equal(sum, n * (rows - 1) + (n * (n + 1)) / 2);
+          equal(current.plain(), rows - 1 + n);
         },
         dispose: current.close,
       };
@@ -97,8 +96,8 @@ export function storeStages(add, factory, { rows, depth, observers, writes }) {
           });
       },
       verify(_, n) {
-        assert.equal(store.read(deep), n + 1);
-        assert.equal(store.read(first), n);
+        equal(store.read(deep), n + 1);
+        equal(store.read(first), n);
       },
     }));
   }
@@ -107,7 +106,7 @@ export function storeStages(add, factory, { rows, depth, observers, writes }) {
   function observe(store, indexed) {
     const runs = [];
     const watches = Array.from({ length: observers }, (_, i) => store.watch(row(i), runs, indexed));
-    for (const [i, w] of watches.entries()) assert.equal(w.read(), i);
+    for (const [i, w] of watches.entries()) equal(w.read(), i);
     const start = runs.slice();
     return {
       watches,
@@ -117,7 +116,7 @@ export function storeStages(add, factory, { rows, depth, observers, writes }) {
         for (const [i, count] of runs.entries()) {
           const evaluations = count - start[i];
           if (changed(i)) {
-            assert.equal(evaluations, n, 'Expected one projection per commit at row ' + i);
+            equal(evaluations, n, 'Expected one projection per commit at row ' + i);
             changedEvaluations += evaluations;
           } else siblingEvaluations += evaluations;
         }
@@ -141,8 +140,8 @@ export function storeStages(add, factory, { rows, depth, observers, writes }) {
         return sum;
       },
       verify(sum, n) {
-        assert.equal(sum, (n * (n + 3)) / 2 + (n * observers * (observers - 1)) / 2);
-        for (const [i, w] of watches.entries()) assert.equal(w.read(), i === 0 ? n + 1 : i);
+        equal(sum, (n * (n + 3)) / 2 + (n * observers * (observers - 1)) / 2);
+        for (const [i, w] of watches.entries()) equal(w.read(), i === 0 ? n + 1 : i);
         return counts(n, (i) => i === 0);
       },
       dispose,
@@ -171,13 +170,13 @@ export function storeStages(add, factory, { rows, depth, observers, writes }) {
         return sum;
       },
       verify(checksum, n) {
-        assert.equal(checksum, (n * observers * (observers - 1)) / 2 + (observedDelta * n * (n + 1)) / 2);
+        equal(checksum, (n * observers * (observers - 1)) / 2 + (observedDelta * n * (n + 1)) / 2);
         const prices = store.raw().prices;
-        assert.equal(prices.length, rows);
+        equal(prices.length, rows);
         for (let i = 0; i < rows; i++) {
           const expected = i + delta[i] * n;
-          assert.equal(prices[i].price, expected);
-          if (i < observers) assert.equal(watches[i].read(), expected);
+          equal(prices[i].price, expected);
+          if (i < observers) equal(watches[i].read(), expected);
         }
         return { checksum, ...counts(n, (i) => delta[i] > 0) };
       },
