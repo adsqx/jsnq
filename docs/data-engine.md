@@ -182,15 +182,18 @@ getJsonPlanCacheStats().limit; // => 5000
 setJsonPlanCacheLimit(100); // floor is 16 plans
 ```
 
-The cache holds up to 5000 plans by default and evicts a whole older generation at once. The same
-cache serves the pipeline's own path parsing. `setPathCacheLimit(n)` (root entry) is the same knob.
+Each of two cache generations holds up to 5000 plans by default. A promotion can occupy a slot in
+both generations. The reported size and evictions count slots. Lowering the limit clears oversized
+generations immediately. Non-finite limits throw a RangeError. The same cache serves the pipeline's own path parsing. `setPathCacheLimit(n)` (root entry) is the same knob.
 
 ## Lower-level pieces
 
 - `JsonDataCursor`: `prefetch(path, node)`, `writeWithPlan(root, plan, value)`,
   `invalidateForDeletion(path)`, `clear()`, `active`. It remembers the parent of the last write and
   starts the next write from there when the new path shares that prefix. Useful for many writes
-  into one subtree. Call `invalidateForDeletion` when you delete a branch it may be pointing into.
+  into one subtree. Switching roots rebinds the cursor. Call `invalidateForDeletion` after
+  external deletes, including splices that shift an earlier array index. Call `clear()` after
+  replacing a cached ancestor outside the cursor.
 - `resolveJsonParentAndKey(root, path, { create })` returns the parent container and final key
   without writing the value.
 - `createMutationResult(init)` builds a `JsonMutationResult` from explicit `changed`, `inserted`,
@@ -214,7 +217,7 @@ generational eviction); `clearDotPathCaches()` drops them.
 | `dotPathParent(normalized)` | `'a.b.c'` -> `'a.b'`; `null` for a top-level key (no validation). |
 | `dotPathIndexContainer(path)` | Container above the first index: `'tree.0.fields'` -> `'tree'`; `null` otherwise. |
 | `dotPathAncestors(path)` | `'a.0.b'` -> `['a.0.b', 'a.0', 'a']`; `[]` for an invalid path. |
-| `new GenerationalCache<V>(limit)` | The bounded cache behind these helpers (`get` / `set` returning the value / `clear`), O(1) eviction; holds `limit` to `2 * limit` entries. Both stores use it for their path caches. |
+| `new GenerationalCache<V>(limit)` | The bounded cache behind these helpers (`get` / `set` returning the value / `clear`), O(1) eviction; holds at most `2 * limit` slots. Both stores use it for their path caches. |
 | `resolveDependencyPath(normalized, { dependencyMode, bumpNumericParent })` | The path a reactive store tracks: the path itself (`'exact'`) or its parent (`'container'`), optionally lifted to the container above the first index. |
 
 ## Safety

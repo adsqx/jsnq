@@ -12,13 +12,20 @@
 import type { Action, ActionMap } from '../types/actions';
 import type { CompiledCriterion } from '../types/model';
 import { cloneJson, getBySegments, splitPath } from '../tree-utils';
-import { isObject, isRecordObject, spliceClamped } from '../guards';
+import { hasOwn, isForbiddenSegment, isNumericSegment, isObject, isRecordObject, spliceClamped } from '../guards';
 import { criteriaMatch } from '../../core/match';
-import { createJsonPathPlanFromSegments } from '../../core/data-engine';
+import { createJsonPathPlan, createJsonPathPlanFromSegments } from '../../core/data-engine';
 import { FASTPATH_OPTIONS, newStrictContext, type FastMutationResult, type PipelineIntent } from './shared';
 
 type Container = Record<string, unknown>;
 export type SugarPatch = Container;
+
+/** Use the same key guard as deep merge when assigning a parsed patch. */
+export function assignSugarPatch(target: Container, patch: object): void {
+  for (const key of Object.keys(patch)) {
+    if (!isForbiddenSegment(key)) target[key] = (patch as Container)[key];
+  }
+}
 
 /** Object whose values are all primitives (no nested containers). */
 function isPlainFlatObject(item: object): boolean {
@@ -29,7 +36,7 @@ function isPlainFlatObject(item: object): boolean {
   return true;
 }
 
-const shallowCopy = (value: object): Container => (Array.isArray(value) ? [...value] : { ...value }) as Container;
+const shallowCopy = (value: object): Container => (Array.isArray(value) ? value.slice() : { ...value }) as Container;
 
 /**
  * COW append for insert_to(position, data, 'inside') targeting an existing array: clones only the
@@ -43,13 +50,18 @@ export function applyInsertToInsideArrayCow(currentValue: unknown, position: str
   if (!Array.isArray(target)) return undefined; // only the array 'inside' (push) case is fast-pathed
   const root = shallowCopy(currentValue as object);
   let parent = root;
-  for (let i = 0; i < segs.length - 1; i++) {
+  for (let i = 0; i < segs.length; i++) {
     const seg = segs[i]!;
+    // Structural targets resolve numeric keys as array indices only.
+    if (!hasOwn(parent, seg) || (isNumericSegment(seg) && (!Array.isArray(parent) || String(Number(seg)) !== seg))) return undefined;
+    if (i === segs.length - 1) break;
     const child = parent[seg];
     if (!isObject(child)) return undefined; // unexpected shape → safe fallback
     parent = parent[seg] = shallowCopy(child);
   }
-  parent[segs[segs.length - 1]!] = [...target, data];
+  const copy = target.slice();
+  copy.push(data);
+  parent[segs[segs.length - 1]!] = copy;
   return root;
 }
 
@@ -64,26 +76,30 @@ const HANDLERS: StructuralHandlers = {
     if ((action.position ?? 'inside') !== 'inside') return undefined; // before/after interleave → pipeline
     const { data, value } = action as typeof action & { value?: unknown };
     const item = data !== undefined ? data : value;
-    if (typeof action.key !== 'number') return [...current, item];
-    const next = [...current];
-    spliceClamped(next, action.key, item);
+    const next = current.slice();
+    if (typeof action.key !== 'number') next.push(item);
+    else spliceClamped(next, action.key, item);
     return next;
   },
 
   // delete_key on an array of flat items: identical to the pipeline's deep
   // strip because flat items cannot hide the key at depth > 1.
   delete_key(current, action) {
-    const key = action.key;
-    if (!Array.isArray(current) || typeof key !== 'string' || key.length === 0) return undefined;
-    for (const item of current) {
-      if (isObject(item) && !isPlainFlatObject(item)) return undefined;
-    }
-    return current.map((item) => {
-      if (!isObject(item)) return item;
+    if (!Array.isArray(current) || typeof action.key !== 'string') return undefined;
+    const { key, segments } = createJsonPathPlan(action.key);
+    // The full traversal also applies deleteKey to the root array itself.
+    if (segments.length !== 1 || key === null || key === 'length' || isNumericSegment(key) || hasOwn(current, key)) return undefined;
+    let next: unknown[] | undefined;
+    for (let i = 0; i < current.length; i++) {
+      const item = current[i];
+      if (!isObject(item)) continue;
+      if (!isPlainFlatObject(item)) return undefined;
+      if (!hasOwn(item, key)) continue;
       const copy = { ...item };
       delete copy[key];
-      return copy;
-    });
+      (next ??= current.slice())[i] = copy;
+    }
+    return next ?? current;
   },
 
   // insert_to 'inside' an existing array — append via COW spine.
@@ -100,7 +116,7 @@ export function tryFastStructuralMutation<TData = unknown>(currentValue: TData, 
   if (!action || !Object.hasOwn(HANDLERS, action.type)) return undefined;
   const handler = HANDLERS[action.type as StructuralType] as (current: unknown, action: Action) => unknown;
   const value = handler(currentValue, action);
-  return value === undefined ? undefined : { value: value as TData, mutations: 1, matched: 0, affectedPaths: null };
+  return value === undefined ? undefined : { value: value as TData, mutations: value === currentValue ? 0 : 1, matched: 0, affectedPaths: null };
 }
 
 export const keyOf = (action: Action): unknown => ('key' in action ? action.key : undefined);
@@ -160,7 +176,7 @@ export function applyDeepSugarPatch(current: unknown, criteria: ReadonlyArray<un
       const patch = (act.key && typeof act.key === 'object') ? act.key : (act.value || {});
       if (!patch || typeof patch !== 'object') continue;
       if (slot !== null) target[slot] = patch;
-      else Object.assign(target, patch);
+      else assignSugarPatch(target, patch);
     }
   }
 

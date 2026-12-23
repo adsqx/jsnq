@@ -135,6 +135,16 @@ const run = (data: any, ...ops: any[]) => {
     && dry.getStats().deletedElements === 2, 'mixed changes: dry run reports all planned deletions without writing');
 }
 
+// One deep array owner can produce several results in a single traversal step.
+for (const limit of [1, 2]) {
+  const input = { fields: [1, 2, 3].map((id) => ({ id, hit: false })) };
+  const p = new JsnqPipeline(input, limit === 1 ? {} : { limit }).pipe(where('fields@id', '>', 0), update('hit', true));
+  if (limit === 1) p.first();
+  else p.all();
+  ok(input.fields.every((row, i) => row.hit === (i < limit)) && p.getStats().resultsFound === limit
+    && p.getStats().updates === limit, `deep array limit ${limit} stops before applying another action`);
+}
+
 // 7. Codegen honours registerOperator overrides of built-ins (kept last: it replaces '==').
 {
   registerOperator('==', (a) => a === 'x');

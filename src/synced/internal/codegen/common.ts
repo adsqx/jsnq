@@ -135,7 +135,8 @@ export function actionSource(a: CodegenAction, plan: JsonPathPlan, val: string, 
   const walk = (create: boolean, label: string): string => parentSegments.map((seg, j) => {
     const fits = `${OBJECT_LIKE(c)}${nextIsIndex[j] ? ` && Array.isArray(${c})` : ''}`;
     const miss = create ? `{ ${c} = ${nextIsIndex[j] ? '[]' : '{}'}; ${t}[${JSON.stringify(seg)}] = ${c}; }` : `break ${label};`;
-    return ` ${c} = ${t}[${JSON.stringify(seg)}]; if (!(${fits})) ${miss} ${t} = ${c};`;
+    const key = JSON.stringify(seg);
+    return ` ${c} = Object.hasOwn(${t}, ${key}) ? ${t}[${key}] : undefined; if (!(${fits})) ${miss} ${t} = ${c};`;
   }).join('');
   const head = `var ${t} = target, ${c};`;
   if (a.type === 'delete_key') {
@@ -151,7 +152,7 @@ export function actionSource(a: CodegenAction, plan: JsonPathPlan, val: string, 
     // Current value read like getJsonBySegments; a shallow merge of two objects, else the patch.
     const cur = `m${n}`;
     const read = plan.segments.map((seg, j) => (j === 0 ? ` ${cur} = target[${JSON.stringify(seg)}];` : ` ${cur} = ${cur} == null ? undefined : ${cur}[${JSON.stringify(seg)}];`)).join('');
-    prologue = ` var ${cur};${read} ${cur} = (${cur} !== null && typeof ${cur} === 'object' && ${val} !== null && typeof ${val} === 'object') ? Object.assign({}, ${cur}, ${val}) : ${val};`;
+    prologue = ` var ${cur};${read} ${cur} = (${cur} !== null && typeof ${cur} === 'object' && ${val} !== null && typeof ${val} === 'object') ? { ...${cur}, ...${val} } : ${val};`;
     value = cur;
   }
   return `if (!dryRun) {${prologue} ${head}${walk(true, '')} ${assignSource(t, key!, value)} }`;

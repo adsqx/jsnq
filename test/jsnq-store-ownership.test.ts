@@ -39,3 +39,18 @@ test('array ranges normalize negative/fractional offsets and merge whole-branch 
   expect(mergeJsonArrayRanges({ from: 4, until: 6 }, { from: 5, until: 10 })).toEqual({ from: 4, until: 10 });
   expect(mergeJsonArrayRanges({ from: 4, until: 6 }, null)).toBeNull();
 });
+
+test('equal writes and absent removals do not detach observed ancestors', () => {
+  const owns = new JsonWriteOwnership();
+  const data = { rows: [{ n: NaN }], zero: -0 };
+  expect(owns.update(data, ['rows', '0', 'n'], () => NaN)).toBe(data);
+  expect(owns.remove(data, ['rows', '0', 'missing'])).toBe(data);
+  expect(owns.remove(data, ['rows', '1'])).toBe(data);
+  const added = owns.update(data, ['rows', '0', 'flag'], () => undefined);
+  expect(added).not.toBe(data);
+  expect(Object.hasOwn(added.rows[0]!, 'flag')).toBe(true);
+  expect(Object.hasOwn(data.rows[0]!, 'flag')).toBe(false);
+  owns.observe();
+  expect(owns.update(added, ['zero'], () => 0)).not.toBe(added);
+  expect(Object.is(added.zero, -0)).toBe(true);
+});

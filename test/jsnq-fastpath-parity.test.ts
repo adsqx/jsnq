@@ -15,15 +15,18 @@ import {
   applyDeepSugarPatch,
   cloneJsonData,
   collectPipelineIntent,
+  deleteElement,
   deleteKey,
   insert,
   insertTo,
   mergeUpdate,
+  tryFastMutation,
   tryFastPipelineMutation,
   tryFastStructuralMutation,
   update,
   where,
 } from '../src/synced';
+import { collectFlatValueActionPaths } from '../src/synced/core/pipeline-fastpath';
 
 type Row = {
   id: number;
@@ -83,6 +86,27 @@ expectParity('where + update(fn)', rows(), [
   where('meta.score', '>', 15),
   update('name', (current: unknown) => `${current}!`),
 ]);
+
+expectParity('callback edits the current object', rows(), [
+  where('id', '===', 1),
+  update('meta', (meta: Row['meta']) => { meta.score++; return meta; }),
+]);
+
+expectParity('callback edits a sibling through its row argument', rows(), [
+  where('id', '===', 2),
+  update('name', (name: string, row: Row) => { row.meta.score++; return name; }),
+]);
+
+{
+  const input = rows();
+  const patch = JSON.parse('{"name":"middle","__proto__":{"bad":1}}');
+  const fast = tryFastMutation(input, [
+    where('id', '===', 1), update('name', 'first'), update(patch, undefined),
+    update('name', (name: string) => name + '!'),
+  ]);
+  check('interleaved patch and updater follow declaration order', fast?.value[0].name === 'middle!' && fast.mutations === 3);
+  check('parsed patch keeps the row prototype', Object.getPrototypeOf(fast!.value[0]) === Object.prototype);
+}
 
 // Sugar update({patch}) is NOT representable in the raw pipeline (its key must be a
 // string path) — the fast path implements the solid-pipeline-bridge semantics here:
@@ -240,6 +264,16 @@ expectBail('non-array root', { users: rows() }, [
 
 expectBail('no criteria', rows(), [update('name', 'x')]);
 
+for (const criterion of [where('length', '===', 3), where('0.id', '===', 1), where(Array.isArray)]) {
+  const input = rows();
+  const ops = [criterion, update('0.name', 'root')];
+  const pipeline = new JsnqPipeline(input, { maxDepth: 1 }).pipe(...ops);
+  const matches = pipeline.all();
+  check('flat scan includes a matching array root', matches.length === 1 && matches[0].depth === 0 && input[0].name === 'root');
+  check('COW declines a possible root match', tryFastMutation(input, ops) === undefined);
+  check('path collector declines a possible root match', collectFlatValueActionPaths(input, [criterion, update('name', 'root')]) === null);
+}
+
 expectBail('structural action (insert)', rows(), [
   where('id', '==', 1),
   insert({ id: 99 } as never),
@@ -304,6 +338,33 @@ expectBail('non-function op', rows(), [{ raw: true } as never]);
     data[0]!.children.map((item) => item.id).join(',') === '2,3');
 })();
 
+for (const position of ['before', 'after'] as const) {
+  const shared = { id: 1 };
+  const marker = { id: 9 };
+  const input = [shared, { id: 2 }, shared, shared];
+  const pipeline = new JsnqPipeline(input, { limit: 2, returnPaths: false }).pipe(
+    where('id', '===', 1), insert(marker, position),
+  );
+  const matches = pipeline.all();
+  const expected = position === 'before' ? '9,1,2,9,1,1' : '1,9,2,1,9,1';
+  check(`relative ${position}: repeated references use original indices`, input.map((r) => r.id).join(',') === expected);
+  check(`relative ${position}: original match metadata and stats`, matches[1].parentKey === 2 && pipeline.getStats().inserted === 2);
+}
+
+{
+  const sparse = new Array<{ id: number }>(3);
+  sparse[0] = { id: 1 };
+  sparse[2] = { id: 2 };
+  const fast = tryFastPipelineMutation(sparse, [where('id', '===', 2), update('id', () => 3)]);
+  check('interpreter COW preserves holes', !!fast && !(1 in fast.value) && fast.value[2].id === 3);
+  new JsnqPipeline(sparse).pipe(where('id', '===', 1), insert({ id: 0 }, 'after')).all();
+  check('relative insert preserves holes', !(2 in sparse) && sparse[3].id === 2);
+  new JsnqPipeline(sparse).pipe(where('id', '===', 0), deleteElement()).all();
+  check('flat deletion preserves holes', !(1 in sparse) && sparse[2].id === 2);
+  Object.freeze(sparse);
+  check('zero-match delete performs no writes', new JsnqPipeline(sparse).pipe(where('id', '===', 9), deleteElement()).count() === 0);
+}
+
 /* ========================================================================== */
 /*        Structural shortcuts (tryFastStructuralMutation) — parity           */
 /* ========================================================================== */
@@ -331,6 +392,17 @@ expectStructuralParity('insert at numeric key (splice)', [1, 2, 3], [insert(99 a
 expectStructuralParity('insert numeric key clamped', [1, 2], [insert(99 as never, 'inside', 50)]);
 expectStructuralParity('delete_key on flat items', rows().map(({ meta, ...flat }) => flat), [deleteKey('name')]);
 expectStructuralParity('delete_key with primitive items mixed in', [1, { x: 'a', y: 2 }, 'str'], [deleteKey('x')]);
+expectStructuralParity('delete_key with quoted key', [{ 'a.b': 1, keep: 2 }], [deleteKey('["a.b"]')]);
+expectStructuralBail('delete_key root splice', [1, 2], [deleteKey('0')]);
+expectStructuralBail('delete_key nested path', [{ 'a.b': 1 }], [deleteKey('a.b')]);
+expectStructuralBail('insertTo numeric key on a record', { 0: [] }, [insertTo('0', 2)]);
+{
+  const input = [{ id: 1, x: 1 }, { id: 2 }];
+  const next = tryFastMutation(input, [deleteKey('x')]);
+  check('delete_key copies only affected rows', next?.value[0] !== input[0] && next?.value[1] === input[1]);
+  const miss = tryFastMutation(input, [deleteKey('missing')]);
+  check('delete_key miss keeps array identity', miss?.value === input && miss.mutations === 0);
+}
 expectStructuralParity('insertTo inside existing array', { a: { list: [1, 2] }, b: { untouched: true } }, [
   insertTo('a.list', 7 as never, 'inside'),
 ]);

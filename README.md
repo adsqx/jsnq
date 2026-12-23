@@ -239,7 +239,7 @@ deleteJsonPath(state, 'workspace.pages.0.title').kind; // => 'delete'
 `JsnqPipeline<TData>` requires JSON-like data. Declare the shape with a `type` alias (interfaces
 and `unknown` fields do not satisfy `JsonLike`). Then `Path<T>` is the union of valid paths and
 `PathValue<T, P>` the type at a path (`Draft<T>` is the deep-mutable version of `T`, used by the
-stores' `$draft`):
+Angular and Solid stores for `api.state` and `$draft`). It preserves tuple slots and optional fields.
 
 ```ts
 import { JsnqPipeline } from '@adsq/jsnq';
@@ -265,7 +265,8 @@ What the types do, exactly:
   operators alone do not reject typos. To have the compiler check a path, annotate it:
   `const p: Path<Data> = '...'` or `'...' satisfies Path<Data>`.
 - Index segments in `Path<T>` are `0` / `[0]` after a dot (`users.0.name`, `users.[0].name`);
-  `BracketPath<T>` uses `[0]`. `users[0].name` is valid at runtime but is not in either union.
+  `BracketPath<T>` uses `[0]`. `PathValue` also resolves attached brackets such as `users[0].name`.
+  Fixed tuples in `Path<T>` only accept their declared positions and corresponding child keys.
 - The `key` argument of `insertTo` / `moveTo` / `copyTo` is typed `number` for array targets and
   `string` for object targets when the path is typed; the looser overload accepts either, so this is
   a hint rather than a guarantee. The runtime check (an object target needs a string key) always applies.
@@ -329,12 +330,11 @@ try {
 ({} as { polluted?: boolean }).polluted; // => undefined
 ```
 
-Limits, as of 0.1.4:
+### Path and merge semantics
 
-- The guard covers **paths**. A deep merge (`mergeUpdate(path, patch, { deep: true })`) of a patch
-  that has an own `__proto__` key (possible only through `JSON.parse`) sets the prototype of the
-  merged object. It does not touch `Object.prototype`, but do not deep-merge untrusted patches
-  without stripping such keys.
+- The deep object merge skips forbidden patch keys at each merged level. Validate application
+  data separately, including any nested values that replace a branch wholesale.
+- Writes and deletes walk own containers only, so an inherited object cannot receive the edit.
 - Reads use plain property access, so `readJsonPath({}, 'toString')` returns the inherited function.
   Use `hasJsonPath` for "is this an own key".
 - Writes replace a value that is not a container of the expected kind (`a.b` on `{ a: 1 }` turns
@@ -502,3 +502,10 @@ external mutation safe.
 
 `jsonSpliceStart` and `mergeJsonArrayRanges` give adapters a common array mutation footprint so
 they can notify observed rows, without lib-specific signals or subscriptions in the data engine.
+
+
+## Performance diagnostics
+
+Run `npm run build` and `npm run --silent bench:pipeline -- --quick` for the JSON engine.
+The [benchmark guide](./bench/README.md) covers individual stages, CPU profiles, the three stores,
+alternative libraries, package sizes and line-delimited JSON for automation.

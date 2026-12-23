@@ -12,7 +12,7 @@
  * could match a nested node we return undefined and the caller runs the full pipeline.
  */
 import type { Action } from '../types/actions';
-import { applyValueAction, isValueAction, prepareActions } from '../../core/actions';
+import { applyValueAction, isValueAction, prepareAction } from '../../core/actions';
 import { compileFlatMutation } from '../../core/compiled-mutation';
 import { cloneJson } from '../tree-utils';
 import { createStats } from '../run-options';
@@ -21,7 +21,7 @@ import {
   collectPipelineIntent, flatMatcher, hasNestedCriterionCandidate, isFlatScanEligible, isFlatScanShape, newStrictContext,
   FASTPATH_OPTIONS, type FastMutationOptions, type FastMutationResult, type PipelineIntent,
 } from './shared';
-import { keyOf, sugarPatchOf, type SugarPatch } from './structural';
+import { assignSugarPatch, keyOf, sugarPatchOf } from './structural';
 
 /** Concrete single-segment string keys of value actions, or null when any action is not that shape. */
 function preciseActionKeys(actions: ReadonlyArray<Action>): string[] | null {
@@ -95,58 +95,58 @@ export function fastFlatMutation<TData = unknown>(
 ): FastMutationResult<TData> | undefined {
   if (!canFastPath(currentValue, intent)) return undefined;
 
-  const patches = intent.actions.map(sugarPatchOf).filter((patch): patch is SugarPatch => patch !== null);
-  const preciseKeys = patches.length > 0 ? null : preciseActionKeys(intent.actions);
+  const preciseKeys = preciseActionKeys(intent.actions);
   const affectedPaths = options.collectAffectedPaths !== false && preciseKeys ? [] as string[] : null;
-  const clone = preciseKeys === null ? cloneJson : cloneFlatItem;
+  // Updaters receive both the current value and the whole row. Either may expose
+  // a nested object that the callback edits before returning.
+  const computed = intent.actions.some((a) => 'value' in a && typeof a.value === 'function');
+  const clone = preciseKeys === null || computed ? cloneJson : cloneFlatItem;
   // Throwaway stats/ctx: applyValueAction records into them; hosts only need the value.
   const stats = createStats();
   const items: unknown[] = currentValue;
+  let next: unknown[] | undefined;
+  const writeCopy = (index: number, copy: unknown): void => {
+    (next ??= items.slice())[index] = copy;
+    if (affectedPaths && preciseKeys) appendAffectedPaths(affectedPaths, index, preciseKeys);
+  };
   let matched = 0;
   let mutations = 0;
 
-  // Whole-loop codegen for static-value actions (no function values, deep merge or sugar): `next` is a
-  // shallow copy of the input and only matched slots are replaced with clones (COW identity contract).
-  const compiledMutation = patches.length > 0 ? null : compileFlatMutation<unknown>(intent.criteria, intent.actions);
+  // Store the copies directly. Hosts never need a SearchResultNode and path array per hit.
+  const compiledMutation = computed ? null : compileFlatMutation<unknown>(intent.criteria, intent.actions);
   if (compiledMutation) {
-    const next = items.slice();
-    const results = compiledMutation(next, {
+    compiledMutation(items, {
       immutable: true,
       dryRun: false,
-      needPaths: affectedPaths !== null,
-      strictPathsWarn: false,
       clone,
+      writeCopy,
       trackOperations: false,
-      collectResults: affectedPaths !== null,
+      collectResults: false,
     }, stats);
     matched = stats.resultsFound;
     mutations = stats.replaces + stats.updates + stats.mergeUpdates + stats.deletedKeys;
-    if (affectedPaths && preciseKeys) {
-      for (const node of results) appendAffectedPaths(affectedPaths, Number(node.parentKey), preciseKeys);
-    }
-    return { value: (matched > 0 ? next : items) as TData, mutations, matched, affectedPaths };
+    return { value: (next ?? items) as TData, mutations, matched, affectedPaths };
   }
 
   // Interpreter fallback (function values, merge_update, sugar patches, etc.).
-  const prepared = prepareActions(intent.actions.filter((action) => sugarPatchOf(action) === null));
+  // A patch may precede or follow a callback that reads it. Preserve declaration order.
+  const steps = intent.actions.map((action) => {
+    const patch = sugarPatchOf(action);
+    return patch ? { patch } : { prepared: prepareAction(action) };
+  });
   const matches = flatMatcher(intent.criteria, FASTPATH_OPTIONS, newStrictContext(stats.warnings));
-  const next: unknown[] = new Array(items.length);
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
-    if (item === null || typeof item !== 'object' || !matches(item)) {
-      next[i] = item;
-      continue;
-    }
+    if (item === null || typeof item !== 'object' || !matches(item)) continue;
     matched++;
     const copy = clone(item);
-    for (const patch of patches) Object.assign(copy as SugarPatch, patch);
-    mutations += patches.length;
-    for (const action of prepared) {
-      if (applyValueAction(copy, action, FASTPATH_OPTIONS, stats)) mutations++;
+    for (const step of steps) {
+      if (step.patch) assignSugarPatch(copy as Record<string, unknown>, step.patch);
+      else applyValueAction(copy, step.prepared, FASTPATH_OPTIONS, stats);
+      mutations++;
     }
-    next[i] = copy;
-    if (affectedPaths && preciseKeys) appendAffectedPaths(affectedPaths, i, preciseKeys);
+    writeCopy(i, copy);
   }
 
-  return { value: (matched > 0 ? next : items) as TData, mutations, matched, affectedPaths };
+  return { value: (next ?? items) as TData, mutations, matched, affectedPaths };
 }

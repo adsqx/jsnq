@@ -1,5 +1,5 @@
 import {
-  JsonDataCursor,
+  JsonDataCursor, clearJsonPlanCache, getJsonPlanCacheStats, setJsonPlanCacheLimit,
   cloneJsonData,
   createMutationResult,
   createJsonPathPlan,
@@ -88,5 +88,57 @@ const synthetic = createMutationResult({
 });
 assert(synthetic.parents.includes('users.0.profile.nested'), 'synthetic result derives parent paths');
 assert(synthetic.affectedPaths.filter((path) => path === 'users.0.profile.nested.leaf').length === 1, 'synthetic result de-dupes affected paths');
+
+{
+  const cursor = new JsonDataCursor();
+  const plan = createJsonPathPlan('rows[1].value');
+  const a = { rows: [{ value: 1 }, { value: 2 }] };
+  const b = { rows: [{ value: 3 }, { value: 4 }, { value: 5 }] };
+  cursor.writeWithPlan(a, plan, 10);
+  cursor.writeWithPlan(b, plan, 20);
+  assert(a.rows[1]!.value === 10 && b.rows[1]!.value === 20, 'cursor switches roots');
+  deleteJsonPath(b, 'rows[0]');
+  cursor.invalidateForDeletion('rows[0]');
+  cursor.writeWithPlan(b, plan, 30);
+  assert(b.rows[0]!.value === 20 && b.rows[1]!.value === 30, 'splice invalidates shifted cursors');
+  cursor.prefetch('rows.1', a.rows[1]!);
+  cursor.writeWithPlan(b, plan, 40);
+  assert(b.rows[1]!.value === 40 && a.rows[1]!.value === 10, 'prefetch must belong to root');
+  const data = { item: {} };
+  cursor.writeWithPlan(data, createJsonPathPlan('item.name'), 'x');
+  cursor.writeWithPlan(data, createJsonPathPlan('item.0'), 5);
+  assert(Array.isArray(data.item) && data.item[0] === 5, 'cached parent respects the next container shape');
+}
+
+{
+  const inherited = { nested: { value: 1 } };
+  const data = Object.create(inherited);
+  writeJsonPath(data, 'nested.value', 2);
+  assert(data.nested.value === 2 && inherited.nested.value === 1, 'writes create own containers');
+  deleteJsonPath(Object.create(inherited), 'nested.value');
+  assert(inherited.nested.value === 1, 'deletes leave inherited data untouched');
+}
+
+{
+  clearJsonPlanCache();
+  setJsonPlanCacheLimit(64);
+  for (let i = 0; i < 65; i++) createJsonPathPlan('a.' + i);
+  setJsonPlanCacheLimit(16);
+  assert(getJsonPlanCacheStats().size <= 32, 'shrinking drops an oversized older generation');
+  clearJsonPlanCache();
+  for (let i = 0; i < 28; i++) createJsonPathPlan('k.' + i);
+  for (let i = 0; i < 16; i++) {
+    createJsonPathPlan('k.' + i);
+    assert(getJsonPlanCacheStats().size <= 32, 'promotion respects the two-generation bound');
+  }
+  assert(getJsonPlanCacheStats().evictions > 0, 'dropped slots counted');
+  for (const limit of [NaN, Infinity]) {
+    let rejected = false;
+    try { setJsonPlanCacheLimit(limit); } catch { rejected = true; }
+    assert(rejected && getJsonPlanCacheStats().limit === 16, 'invalid limit leaves the previous bound intact');
+  }
+  clearJsonPlanCache();
+  setJsonPlanCacheLimit(5000);
+}
 
 console.log('All jsnq data-engine public import tests passed.');

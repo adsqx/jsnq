@@ -1,5 +1,5 @@
 /** Copy-on-write for JSON-like store containers. No dependency on a reactive runtime. */
-import { isForbiddenSegment, isNumericSegment, isObject, type JsonContainer } from '../guards';
+import { hasOwn, isForbiddenSegment, isNumericSegment, isObject, type JsonContainer } from '../guards';
 
 /**
  * One per state owner. A read that hands out a container calls observe(); the next write
@@ -48,11 +48,11 @@ export class JsonWriteOwnership {
   ): JsonContainer {
     const key = segments[index]!;
     if (isForbiddenSegment(key)) throw new Error(`Unsafe path segment '${key}'`);
-    const holder = this.own(node);
-    const child = holder[key];
+    const present = hasOwn(node, key);
+    const child = present ? node[key] : undefined;
     let value: unknown;
     if (index + 1 === segments.length) {
-      value = next(child, Object.prototype.hasOwnProperty.call(holder, key));
+      value = next(child, present);
     } else {
       const wantArray = isNumericSegment(segments[index + 1]);
       if (isObject(child) && (!wantArray || Array.isArray(child))) {
@@ -62,6 +62,10 @@ export class JsonWriteOwnership {
         onReplaced?.(index + 1);
       }
     }
+    // Copy on the way back up. Equal leaves and already owned children keep their
+    // parent identity. An absent key assigned undefined is still an insertion.
+    if (present && Object.is(child, value)) return node;
+    const holder = this.own(node);
     if (Array.isArray(holder) && isNumericSegment(key)) holder[Number(key)] = value;
     else holder[key] = value;
     return holder;
@@ -78,7 +82,7 @@ export class JsonWriteOwnership {
     const key = segments[index]!;
     if (isForbiddenSegment(key)) throw new Error(`Unsafe path segment '${key}'`);
     if (index + 1 < segments.length) {
-      const child = node[key];
+      const child = hasOwn(node, key) ? node[key] : undefined;
       if (!isObject(child)) return node;
       const next = this.removeAt(child, segments, index + 1);
       if (next === child) return node;
@@ -86,12 +90,15 @@ export class JsonWriteOwnership {
       holder[key] = next;
       return holder;
     }
-    const holder = this.own(node);
-    if (Array.isArray(holder) && isNumericSegment(key)) {
-      if (Number(key) < holder.length) holder.splice(Number(key), 1);
-    } else {
-      delete holder[key];
+    if (Array.isArray(node) && isNumericSegment(key)) {
+      if (Number(key) >= node.length) return node;
+      const holder = this.own(node);
+      holder.splice(Number(key), 1);
+      return holder;
     }
+    if (!hasOwn(node, key)) return node;
+    const holder = this.own(node);
+    delete holder[key];
     return holder;
   }
 }

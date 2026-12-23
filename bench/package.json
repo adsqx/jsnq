@@ -1,0 +1,15 @@
+{
+  "name": "jsnq-comparison-fixtures",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@angular/compiler": "20.3.26",
+    "@angular/core": "20.3.26",
+    "@ngrx/signals": "20.1.0",
+    "esbuild": "0.25.12",
+    "mobx": "6.15.0",
+    "rxjs": "7.8.2",
+    "solid-js": "1.9.14",
+    "zustand": "5.0.8"
+  }
+}

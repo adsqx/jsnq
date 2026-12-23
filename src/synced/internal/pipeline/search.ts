@@ -227,6 +227,8 @@ function matchNode(node: SearchResultNode, run: SearchRun, seen: SeenDeep, out: 
     if (steps && !defer) applyNodeActions(ctx, found, steps);
     out.push(found);
     emitted = true;
+    // One visited owner may emit many nested matches. Stop before applying the next action.
+    if (run.limit && out.length >= run.limit) break;
   }
   return emitted;
 }
