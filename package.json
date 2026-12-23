@@ -393,6 +393,7 @@
     "build": "node scripts/clean-dist.mjs && npm run build:esm && npm run build:cjs",
     "build:esm": "tsc && node scripts/fix-dist-esm-extensions.mjs",
     "build:cjs": "tsc -p tsconfig.cjs.json && node scripts/write-cjs-package.mjs",
+    "prepare": "npm run build",
     "prepack": "npm run build && npm run verify:exports",
     "typecheck": "tsc --noEmit",
     "test": "bun run test:types && bun run test:units && bun run test:fastpath && bun run test:data-engine && bun run test:store-ownership && bun run test:edge && bun run test:structural && bun run test:vs-native && bun run test:proto-guard && bun run test:api && bun run test:regressions && bun run test:dot-path && bun run test:codegen-diff && bun run test:bench",
