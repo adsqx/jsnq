@@ -44,7 +44,7 @@ export function hasJsonPath(root: unknown, pathOrPlan: string | JsonPathPlan): b
 
 /** The child of `parent` at `segment` when it is a container of the shape the next hop needs. */
 function getChild(parent: JsonContainer, segment: string, nextIsIndex: boolean): JsonContainer | undefined {
-  const existing = parent[segment];
+  const existing = hasOwn(parent, segment) ? parent[segment] : undefined;
   return isObjectLike(existing) && (!nextIsIndex || Array.isArray(existing)) ? existing : undefined;
 }
 
@@ -141,13 +141,26 @@ export function deleteJsonPath(root: unknown, pathOrPlan: string | JsonPathPlan)
 
 /** Remembers the container reached by the last write so consecutive writes under the same parent skip the walk from the root. */
 export class JsonDataCursor {
+  private cursorRoot: JsonContainer | null = null;
   private cursorNode: JsonContainer | null = null;
   private cursorPathSegments: string[] | null = null;
 
   prefetch(path: string, node: Record<string, unknown> | null): void {
     const plan = createJsonPathPlan(path);
+    this.cursorRoot = null;
     this.cursorNode = node ?? null;
     this.cursorPathSegments = plan.segments.length > 0 ? [...plan.segments] : null;
+  }
+
+  // Check that the supplied prefetch is part of this root, using the same own-container
+  // rule as a normal write. A remembered cursor already bound to this root skips this check.
+  private matchesPrefetch(root: JsonContainer, path: string[]): boolean {
+    let current: JsonContainer | undefined = root;
+    for (let i = 0; i < path.length; i++) {
+      current = getChild(current, path[i]!, isNumericSegment(path[i + 1]));
+      if (!current) return false;
+    }
+    return current === this.cursorNode;
   }
 
   writeWithPlan(root: Record<string, unknown>, plan: JsonPathPlan, value: unknown): JsonMutationResult {
@@ -158,7 +171,9 @@ export class JsonDataCursor {
     let current: JsonContainer = root;
     let startIndex = 0;
     const cached = this.cursorPathSegments;
-    if (this.cursorNode && cached && cached.length <= parentSegments.length) {
+    if (this.cursorNode && cached && cached.length <= parentSegments.length &&
+        (this.cursorRoot === root || (this.cursorRoot === null && this.matchesPrefetch(root, cached))) &&
+        (!nextIsIndex[cached.length - 1] || Array.isArray(this.cursorNode))) {
       let isPrefix = true;
       // Repeat write under the same parent: the cursor holds the plan's own array.
       if (cached !== parentSegments) {
@@ -170,28 +185,30 @@ export class JsonDataCursor {
       }
     }
 
-    try {
-      for (let i = startIndex; i < parentSegments.length; i++) current = ensureChild(current, parentSegments[i]!, !!nextIsIndex[i]);
-      const result = setAt(current, plan, key, value);
-      this.cursorNode = current;
-      this.cursorPathSegments = parentSegments;
-      return result;
-    } catch {
-      const result = writeJsonPath(root, plan, value);
-      const parent = getJsonBySegments(root, parentSegments);
-      this.cursorNode = isObjectLike(parent) ? parent : null;
-      this.cursorPathSegments = parentSegments.slice();
-      return result;
-    }
+    for (let i = startIndex; i < parentSegments.length; i++) current = ensureChild(current, parentSegments[i]!, !!nextIsIndex[i]);
+    const result = setAt(current, plan, key, value);
+    this.cursorRoot = root;
+    this.cursorNode = current;
+    this.cursorPathSegments = parentSegments;
+    return result;
   }
 
   invalidateForDeletion(path: string): void {
-    if (!this.cursorPathSegments) return;
-    const currentPath = this.cursorPathSegments.join('.');
-    if (currentPath === path || currentPath.startsWith(`${path}.`) || path.startsWith(`${currentPath}.`)) this.clear();
+    const cached = this.cursorPathSegments;
+    if (!cached) return;
+    const deleted = createJsonPathPlan(path).segments;
+    for (let i = 0; i < Math.min(cached.length, deleted.length); i++) {
+      if (cached[i] === deleted[i]) continue;
+      // A splice shifts every later index under the same array parent.
+      if (i === deleted.length - 1 && isNumericSegment(deleted[i]) && isNumericSegment(cached[i]) &&
+          Number(deleted[i]) < Number(cached[i])) this.clear();
+      return;
+    }
+    this.clear();
   }
 
   clear(): void {
+    this.cursorRoot = null;
     this.cursorNode = null;
     this.cursorPathSegments = null;
   }

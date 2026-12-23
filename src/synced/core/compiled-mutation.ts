@@ -23,6 +23,8 @@ export type CompiledFlatMutationOptions = {
   trackOperations?: boolean;
   /** Skip result-node allocation when a host only needs the mutated value/stats. */
   collectResults?: boolean;
+  /** Optional COW sink. The host can allocate its output lazily on the first match. */
+  writeCopy?: (index: number, copy: unknown) => void;
 };
 
 export type CompiledFlatMutation<T = unknown> = (
@@ -87,6 +89,7 @@ function buildFactory(criteria: ReadonlyArray<CompiledCriterion>, actions: Reado
     `var collectResults = opts.collectResults !== false;`,
     `var dryRun = opts.dryRun;`,
     `var cow = opts.immutable && !dryRun;`,
+    `var writeCopy = opts.writeCopy;`,
     `var track = opts.trackOperations !== false;`,
     `var warnPaths = opts.strictPathsWarn;`,
     `var operations = stats.operations;`,
@@ -101,7 +104,7 @@ function buildFactory(criteria: ReadonlyArray<CompiledCriterion>, actions: Reado
     ...operationPushes.map((l) => `    ${l}`),
     `    var target = cow ? opts.clone(it) : it;`,
     ...actionLines.map((l) => `    ${l}`),
-    `    if (cow) items[i] = target;`,
+    `    if (cow) { if (writeCopy) writeCopy(i, target); else items[i] = target; }`,
     `    if (collectResults && needPaths) results.push({ data: target, path: [String(i)], depth: 1, parent: items, parentKey: i });`,
     `    else if (collectResults) results.push({ data: target, depth: 1 });`,
     `  }`,

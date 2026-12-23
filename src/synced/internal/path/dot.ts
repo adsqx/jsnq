@@ -3,45 +3,13 @@
  * `a[0]` accepted as `a.0`), shared so every store parses, validates and walks paths the same way.
  * Public via core/data-engine.
  */
+import { GenerationalCache } from './cache';
 import { isNumericSegment } from '../guards';
+export { GenerationalCache } from './cache';
 
 const BRACKET_RE = /\[(.*?)\]/g;
 const DOT_PATH_RE = /^[a-zA-Z_$][\w$]*(\.[\w$]+)*$/;
 const FORBIDDEN_DOT_RE = /(?:^|\.)(?:__proto__|prototype|constructor)(?:\.|$)/;
-
-/**
- * Bounded string-keyed cache with generational eviction: lookups check `current` then `previous`
- * (promoting a hit); on overflow `current` becomes `previous`, so it holds between `limit` and
- * `2 * limit` entries. O(1) per insert, unlike evicting the oldest Map entry through a fresh
- * iterator (1.6-4x slower once full). Values must never be `undefined`.
- */
-export class GenerationalCache<V> {
-  private current = new Map<string, V>();
-  private previous = new Map<string, V>();
-  constructor(private readonly limit: number) {}
-
-  get(key: string): V | undefined {
-    const hit = this.current.get(key);
-    if (hit !== undefined) return hit;
-    const stale = this.previous.get(key);
-    if (stale !== undefined) this.current.set(key, stale);
-    return stale;
-  }
-
-  set(key: string, value: V): V {
-    this.current.set(key, value);
-    if (this.current.size > this.limit) {
-      this.previous = this.current;
-      this.current = new Map();
-    }
-    return value;
-  }
-
-  clear(): void {
-    this.current = new Map();
-    this.previous = new Map();
-  }
-}
 
 const bracketCache = new GenerationalCache<string>(5000);
 const segmentsCache = new GenerationalCache<readonly string[]>(5000);

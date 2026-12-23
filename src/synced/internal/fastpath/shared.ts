@@ -151,7 +151,11 @@ export function hasNestedCriterionCandidate(items: unknown[], criteria: Readonly
 
 /** Cheap, data-independent part of the guard: usable criteria and traversal options. */
 export function isFlatScanShape(criteria: ReadonlyArray<CompiledCriterion>, options: Readonly<SearchOptions>): boolean {
-  return criteria.length !== 0 && options.includeArrays !== false && (options.maxDepth ?? DEFAULT_MAX_DEPTH) >= 1 && !criteria.some((c) => c.isDeep);
+  if (!criteria.length || options.includeArrays === false || (options.maxDepth ?? DEFAULT_MAX_DEPTH) < 1) return false;
+  // The flat loop never visits the array itself. Keep DFS whenever the first criterion
+  // can read it, including a node predicate. Probing a callback here would run it twice.
+  const head = criteria[0]!.segments[0];
+  return head !== undefined && head !== 'length' && !(Number(head) >= 0) && !criteria.some((c) => c.isDeep);
 }
 
 /** Shared guard chain of both flat fast paths: root array, usable criteria/options and no nested candidate (callers check their action shape first: cheaper). */

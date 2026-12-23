@@ -16,8 +16,9 @@ export function tryFastMutation<TData = unknown>(
   const result = fastFlatMutation(currentValue, intent, options) ?? tryFastStructuralMutation(currentValue, intent);
   if (result) return result;
   // where + update({patch}) is not representable in the raw pipeline; the sugar helper defines it.
-  if (intent.criteria.length > 0 && intent.actions.length > 0 && intent.actions.every(isDeepSugarAction)) {
-    return { value: applyDeepSugarPatch(currentValue, intent.criteria, intent.actions) as TData, mutations: 1, matched: 0, affectedPaths: null };
+  if (!intent.optionsTouched && intent.criteria.length > 0 && intent.actions.length > 0 && intent.actions.every(isDeepSugarAction)) {
+    const value = applyDeepSugarPatch(currentValue, intent.criteria, intent.actions) as TData;
+    return { value, mutations: value === currentValue ? 0 : 1, matched: 0, affectedPaths: null };
   }
   return undefined;
 }

@@ -6,11 +6,12 @@
  */
 import { compileCriterion, criteriaMatch } from '../src/synced/core/match';
 import { compileCriteriaPredicate } from '../src/synced/core/compiled-predicate';
-import { JsnqPipeline, where, update, replace, deleteKey, mergeUpdate, tryFastPipelineMutation } from '../src/synced';
+import { JsnqPipeline, where, update, replace, deleteKey, mergeUpdate, tryFastPipelineMutation, type Action } from '../src/synced';
 import { compileFlatMutation } from '../src/synced/core/compiled-mutation';
 
 let seed = 12345;
-const rnd = (n: number): number => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
+// Exact 32-bit multiplication and high bits keep short choices (e.g. 2 or 4) varied.
+const rnd = (n: number): number => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return (seed >>> 8) % n; };
 const pick = <T>(xs: readonly T[]): T => xs[rnd(xs.length)];
 
 const KEYS = ['a', 'b', 'meta', 'length', '0', '1', '01', 'x'];
@@ -94,7 +95,10 @@ const makeAction = (): any => {
 };
 const runPipeline = (items: unknown[], ops: any[], options: Record<string, unknown>): string => {
   try {
-    const p = new JsnqPipeline(structuredClone(items) as any, { maxDepth: 1, ...options }).pipe(...ops);
+    const source = new JsnqPipeline(structuredClone(items) as any, { maxDepth: 1, ...options }).pipe(...ops);
+    // A later action can write through an object installed by an earlier action.
+    // Give each run its own static payloads as well as a fresh input.
+    const p = source.with({ actions: structuredClone(source.actions) as Action[] });
     const results = p.all().map((n: any) => n.data);
     const { searchTime, ...stats } = p.getStats() as any;
     return JSON.stringify({ data: p.data, results, stats });
@@ -141,6 +145,24 @@ for (const [ck, co, cv] of CRITS) for (const key of KEYS2) for (const make of AC
   if (compiled !== interpreted) {
     failures++;
     if (failures < 10) console.error('❌ exhaustive action', ck, key, JSON.stringify(new JsnqPipeline([] as any).pipe(...ops).actions), JSON.stringify(options), '\n   compiled:   ', compiled.slice(0, 400), '\n   interpreted:', interpreted.slice(0, 400));
+  }
+}
+
+// An inherited container must not become the destination of a generated write.
+// Shallow merging a parsed record must copy its own data properties just like object spread.
+for (const limit of [undefined, 10]) {
+  const inherited = { meta: { kept: true } };
+  const row = Object.assign(Object.create(inherited), { id: 1, settings: { theme: 'light' } });
+  const patch = JSON.parse('{"__proto__":{"bad":true},"theme":"dark"}');
+  new JsnqPipeline([row], { maxDepth: 1, limit }).pipe(
+    where('id', '===', 1), deleteKey('meta.kept'), update('meta.x', 2), mergeUpdate('settings', patch),
+  ).all();
+  checks++;
+  if (!Object.hasOwn(row, 'meta') || JSON.stringify(inherited.meta) !== '{"kept":true}' ||
+      row.meta.x !== 2 || Object.getPrototypeOf(row.settings) !== Object.prototype ||
+      !Object.hasOwn(row.settings, '__proto__') || row.settings.theme !== 'dark') {
+    failures++;
+    console.error('❌ own properties diverged with limit', limit);
   }
 }
 

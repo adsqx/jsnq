@@ -56,7 +56,7 @@ users[0].score; // => 1
 | Operator | Signature | Notes |
 | --- | --- | --- |
 | `where` | `(path, op, value)` | Ops: `== === != !== > >= < <= includes !includes startsWith endsWith regex isArray isObject` or a `registerOperator` name. |
-| `where` | `(node => bool)` / `(path, value => bool)` | Plain predicate; annotate the parameter to type it. Add `{ maxDepth: 1 }` on flat arrays to keep the fast scan. |
+| `where` | `(node => bool)` / `(path, value => bool)` | Plain predicate; annotate the parameter to type it. Add `{ maxDepth: 1 }` to limit traversal to the root and its direct children. |
 | `update` / `replace` | `(path, valueOrFn)` | `fn(current, node)`. Creates missing containers. |
 | `mergeUpdate` | `(path, patch, { deep? })` | Shallow by default. Arrays in a deep merge follow `arrayMergeStrategy`. |
 | `deleteKey` | `(path)` | Deletes the key; splices an array index. |
@@ -137,9 +137,7 @@ A container of the wrong kind on the way is replaced. `''` reads the root.
 
 ## Safety
 
-`__proto__`, `prototype` and `constructor` path segments throw `Unsafe path segment`. Do not
-deep-merge untrusted parsed JSON with `mergeUpdate(..., { deep: true })` without stripping
-`__proto__` keys. Reads use plain property access (`toString` resolves); use `hasJsonPath` for
+`__proto__`, `prototype` and `constructor` path segments throw `Unsafe path segment`. Deep object merges skip forbidden patch keys at merged levels. Validate nested replacement data separately. Reads use plain property access (`toString` resolves); use `hasJsonPath` for
 own-key checks.
 
 ## CommonJS

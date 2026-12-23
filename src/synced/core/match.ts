@@ -1,6 +1,6 @@
 import type { CompiledCriterion, ComparisonOperator, SearchOptions } from './types';
 import { getOperatorFn, isOperatorKnown } from './operators-registry';
-import { deepArrayMatch, getBySegments, isObject, parseDeepSearchPath, splitPath } from './utils';
+import { deepArrayMatch, getBySegments, isObject, parseDeepSearchPath } from './utils';
 
 /**
  * Criteria compilation + matching, shared by the DFS pipeline, the flat-array fast path and the
@@ -15,7 +15,7 @@ export interface StrictOperatorContext {
 export function compileCriterion(key: string, operator: ComparisonOperator, value: unknown): CompiledCriterion {
   const deep = parseDeepSearchPath(key);
   return {
-    segments: deep.isDeep ? deep.searchSegments : splitPath(key),
+    segments: deep.searchSegments,
     operator,
     value,
     opFn: getOperatorFn(operator),

@@ -211,10 +211,12 @@ Takes the same operator list you would `pipe()`. Returns
 - Returns `undefined` whenever the shape is not one it can prove equivalent to a normal execution.
   The caller then runs a regular pipeline. Eligible shape: an **array root**, at least one `where()`,
   no deep `@` criteria, only value actions (`update`, `replace`, `mergeUpdate`, `deleteKey`) with
-  string paths, no pipeline options set by operators, and no nested value that could also match a
-  criterion.
+  string paths, no pipeline options set by operators, and a scan that can rule out both the root
+  array itself and matches below its direct items.
 
-Matched items are shallow-cloned when every action targets a single key, and deep-cloned otherwise.
+Static single-key actions use shallow copies of matched rows. Nested paths and updater functions
+use deep copies of those rows so edits through the updater's arguments stay isolated. The outer
+array is copied only on the first match. Predicate functions should be pure.
 
 ```ts
 import { tryFastPipelineMutation } from '@adsq/jsnq';
@@ -242,7 +244,10 @@ tryFastPipelineMutation({ rows }, [where('active', '===', true), update('score',
 single-action shapes with the same copy-on-write contract: `insert` into an array root,
 `deleteKey` over an array of flat objects, and `insertTo(path, data)` appending to an existing array.
 `applyInsertToInsideArrayCow(current, path, data)` is the last one on its own: it copies only the
-spine from the root to the target array. All return `undefined` when the shape does not fit.
+spine from the root to the target array. A flat `deleteKey` keeps rows without the key by
+reference and returns the original array with zero mutations when no row has it. Index deletion
+and paths with multiple segments use the full pipeline. All shortcuts return `undefined` when
+the shape does not fit.
 
 ```ts
 import { tryFastStructuralMutation, collectPipelineIntent } from '@adsq/jsnq';

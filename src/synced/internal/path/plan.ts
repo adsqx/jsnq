@@ -1,4 +1,5 @@
 /** Path plans: string -> segments parsing, plan construction and the bounded plan cache. Type-level exports are public via core/data-engine. */
+import { GenerationalCache } from './cache';
 import { assertSafeSegments, isNumericSegment } from '../guards';
 
 export type JsonDataPathMode = 'exact' | 'branch';
@@ -118,33 +119,26 @@ export function createJsonPathPlanFromSegments(segments: readonly string[]): Jso
 }
 
 let planCacheMax = 5000;
-// Generational eviction: `current` fills up, then becomes `previous` in an O(1) swap. Deleting the
-// oldest key via `keys().next().value` on every insert cost 181ms (90% repeat mix, 200k ops) and
-// 1694ms on all-unique paths, far more than rebuilding the plan; this keeps ~one generation resident.
-let planCache = new Map<string, JsonPathPlan>();
-let planCachePrev = new Map<string, JsonPathPlan>();
-const metrics = { hits: 0, misses: 0, writes: 0, evictions: 0 };
+const planCache = new GenerationalCache<JsonPathPlan>(planCacheMax);
+const metrics = { hits: 0, misses: 0, writes: 0 };
 
-/** Bound the compiled path-plan cache (generational eviction); floor of 16 entries. */
+/** Bound each generation of the compiled path-plan cache, with a floor of 16 entries. */
 export function setJsonPlanCacheLimit(limit: number): void {
-  planCacheMax = Math.max(16, Math.floor(limit));
-  if (planCache.size > planCacheMax) {
-    metrics.evictions += planCachePrev.size + planCache.size;
-    planCachePrev = new Map();
-    planCache = new Map();
-  }
+  if (!Number.isFinite(limit)) throw new RangeError('Expected a finite plan cache limit');
+  const next = Math.max(16, Math.floor(limit));
+  planCache.resize(next);
+  planCacheMax = next;
 }
 
 export function getJsonPlanCacheStats(): JsonPlanCacheStats {
-  const { hits, misses, writes, evictions } = metrics;
+  const { hits, misses, writes } = metrics;
   const total = hits + misses;
-  return { size: planCache.size + planCachePrev.size, limit: planCacheMax, hits, misses, writes, evictions, hitRate: total > 0 ? hits / total : 0 };
+  return { size: planCache.size, limit: planCacheMax, hits, misses, writes, evictions: planCache.evictions, hitRate: total > 0 ? hits / total : 0 };
 }
 
 export function clearJsonPlanCache(): void {
   planCache.clear();
-  planCachePrev.clear();
-  Object.assign(metrics, { hits: 0, misses: 0, writes: 0, evictions: 0 });
+  Object.assign(metrics, { hits: 0, misses: 0, writes: 0 });
 }
 
 /** Cached, shared (unfrozen) plan for a path string. Forbidden segments throw here. */
@@ -155,22 +149,10 @@ export function createJsonPathPlan(path: string): JsonPathPlan {
     metrics.hits++;
     return hit;
   }
-  const stale = planCachePrev.get(normalized);
-  if (stale !== undefined) {
-    planCache.set(normalized, stale); // promote into the live generation
-    metrics.hits++;
-    return stale;
-  }
   metrics.misses++;
   const plan = buildPlan(normalized, splitJsonPath(normalized));
-  planCache.set(normalized, plan);
   metrics.writes++;
-  if (planCache.size > planCacheMax) {
-    metrics.evictions += planCachePrev.size;
-    planCachePrev = planCache;
-    planCache = new Map();
-  }
-  return plan;
+  return planCache.set(normalized, plan);
 }
 
 /** Accepts either a path string or an already compiled plan. */

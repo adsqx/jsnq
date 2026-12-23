@@ -1,4 +1,83 @@
-# Signal store adapter comparison
+# Profiling the JSON engine and the signal stores
+
+Run these commands from a checkout of JSNQ with Node 22.12+ or 24. Build each candidate with
+`npm ci` in its own repository. Keep the projects in sibling directories for the store packages'
+`bench:pipeline` shortcuts, or pass arbitrary paths here. Use the same Node build and an idle
+machine for comparisons.
+
+```sh
+npm install
+npm run --silent bench:pipeline -- --quick
+npm run --silent bench:pipeline -- --stage=cache --stage=write-plan --profile
+npm run --silent bench:pipeline -- solid:solid=../solid-signal-store --stage=notify --rows=512 --observers=64 --profile
+```
+
+The runner times the built JavaScript. Setup, checksum assertions and cleanup happen outside the
+timed loop. Each round uses fresh stores. Candidate order rotates and warmup results are discarded.
+Output includes raw samples, median and nearest-rank p95 of **round means** in ns/op, throughput,
+runtime metadata, store commit and hashes of built code. A failing checksum stops the process.
+
+Use `--profile` for a separate V8 sampling pass on the same operation. The first entry in
+`profile.hotFunctions` has the most self samples. Frames include their generated file and line.
+Look at the sample count before drawing conclusions. The report excludes Node internal modules
+and can include the benchmark loop and garbage collection. Self time omits work in callees.
+A stage measures a public operation or controlled workload. Timings overlap and cannot be summed
+to attribute CPU time. No clocks, counters or inspector hooks enter a production bundle.
+
+| Switch | Default | Meaning |
+| --- | ---: | --- |
+| `--iterations=N` | 2000 | Operations per round |
+| `--rounds=N` | 21 | Measured rounds |
+| `--warmup=N` | 4 | Warmup rounds, zero allowed |
+| `--depth=N` | 4 | Object levels above the scalar leaf, up to 64 |
+| `--rows=N` | 512 | Number of price records |
+| `--observers=N` | 64 | Watched rows, at most the row count |
+| `--quick` | off | 200 iterations, 5 rounds, 2 warmups, 128 rows, 16 watchers |
+| `--stage=NAME` | all | Repeat to keep several stages |
+| `--jsonl` | off | One JSON record per stage and candidate, including metadata |
+| `--engine` | auto | Include JSNQ stages when passing stores |
+| `--compare` | off | Load optional reference libraries installed under bench/ |
+
+## Stages
+
+| Group | Stages | Diagnostic question |
+| --- | --- | --- |
+| Paths | `split`, `plan`, `cache`, `read-plan` | How much does parsing, building from segments, looking up a hot plan or reading the leaf cost? |
+| Mutation | `write-plan`, `write-result`, `cow-reuse`, `cow-snapshot` | How much work do mutation results and a new observed generation add? |
+| Query | `clone`, `query`, `fast-mutation`, `pipeline` | What happens when scanning for the last row, changing one record with sharing or using an immutable full pipeline? |
+| Store | `read`, `write`, `array-write` | Compare scalar reads, known-path writes and one indexed update. Angular uses public setValue including its RxJS behavior. |
+| Proxy | `state`, `state-cached` | Compare navigation from the root with a retained parent handle. Older builds without state skip these stages. |
+| Grouped work | `batch`, `live-query` | Two edits per batch, or a mutation followed by reading a JSNQ live selection |
+| Notifications | `notify`, `notify-selector` | Update one row and read all observed results. Compare exact paths with React general selectors. |
+
+The notification counters track evaluations of the benchmark projection after subscription.
+`notify` uses React's path index when available, falling back to a general selector on older
+builds. All watchers are read on every iteration to include lazy computations. These counters
+do not measure component renders or DOM updates. Angular and Solid signals, frozen React snapshots
+and in-place observable state offer different guarantees. Treat each comparison as a description
+of the chosen workload. Only compare timings across candidates within a stage.
+
+## Optional references and size checks
+
+```sh
+npm ci --prefix bench
+npm run --silent bench:pipeline -- --compare --quick --stage=notify --jsonl \
+  angular:A=../angular-signal-store react:R=../react-signal-store solid:S=../solid-signal-store \
+  | jq -r '[.label, .medianNs, .p95Ns, .siblingEvaluations] | @tsv'
+npm run --silent bench:size -- angular:A=../angular-signal-store react:R=../react-signal-store solid:S=../solid-signal-store
+```
+
+Reference workloads use NgRx SignalStore with patchState and computed projections, MobX with
+runInAction and reaction, Zustand vanilla with subscriptions, and native Solid createStore with
+memos. Only read, write, array-write and notify are shared with these libraries. The adapter
+code is in `references.mjs`. The timing runner also works without jq by omitting the pipe.
+
+Size checks bundle the public root, then the root with the optional JSNQ entry, as minified
+production browser ESM targeting ES2022. Framework peers stay external. JSNQ and regular runtime
+dependencies are included. A core import that pulls in the JSNQ pipeline fails the check.
+The separate private bench package and all measurement files stay outside published tarballs.
+
+## Signal store adapter comparison
 
 Build each checked-out store with its normal package build script. From this repository pass its
 absolute or relative path to the comparison script, using one label per candidate:
