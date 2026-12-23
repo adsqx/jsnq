@@ -174,7 +174,7 @@ function sample(factory, scenario, contract, n, trackHeap) {
 const factories=await Promise.all(specs.map(setup));
 const report={
   runtime:{node:process.version,v8:process.versions.v8,cpu:cpus()[0]?.model, platform:process.platform, arch:process.arch, flags:process.execArgv},
-  packages:factories.map(({label,framework,version,commit,cow,distHash,jsnqVersion,jsnqDistHash})=>({label,framework,version,commit,cow,distHash,jsnqVersion,jsnqDistHash})),
+  packages:specs.map(({description})=>description),
   contracts:{}, cases:{}
 };
 for(const factory of factories) report.contracts[factory.label]=check(factory);
